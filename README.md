@@ -46,6 +46,82 @@ Noninteractive SSH commands remain explicit and predictable.
 This protects the host filesystem. With networking enabled, Hermes can still
 reach internet and LAN services and can transmit information it knows.
 
+### Transport policy
+
+Every repository-managed SSH connection queries `ssh -Q kex` and replaces the
+KEX list with supported hybrids only, preferring `mlkem768x25519-sha256`, then
+`sntrup761x25519-sha512` and its `@openssh.com` name. The handshake selects a
+shared hybrid or fails. `init` checks host capability before creating an
+identity or VM. Fresh and restored guest configurations also require only
+compiled hybrids and verify the effective `sshd -T` policy. There is no
+classical retry or opt-out. Hosts without these algorithms need an OpenSSH
+upgrade; Ubuntu 24.04's older sntrup name remains accepted. Existing running
+boxes are not reconfigured by a source update, but their managed client
+connections still require a hybrid.
+
+The five direct curl downloads (uv, Hermes installer, Node manifest/archive
+and Codex) require TLS 1.3 and exactly `X25519MLKEM768`. They retain HTTPS-only
+redirects, CA/hostname verification, retries and existing SHA-256 checks.
+Downloads ignore `.curlrc` and require an OpenSSL 3.5+ curl backend; unsupported
+backends/groups fail instead of silently using another policy. Ubuntu 26.04
+publishes OpenSSL 3.5 packages. Older restored guests that need a fresh Codex
+download require a compatible backend upgrade first; an already installed
+Codex is retained.
+
+Public, unauthenticated HEAD probes on 2026-12-05 using curl 8.23.0 with
+OpenSSL 4.1.1 accepted this strict group at `raw.githubusercontent.com` and
+`nodejs.org`. `github.com` rejected the hybrid-only TLS handshake for both
+pinned release URLs, so fresh uv/Codex acquisition is currently blocked on
+that observed route until GitHub supports the required group. Redirect hops
+behind the failed handshake remain unverified. The download implementation,
+URLs and digests remain in place, with standard curl capability/handshake
+errors and no weaker retry. These probes do not qualify a deployed guest or
+every network route. Qualify fresh 26.04 and archived 24.04 guests before
+operator rollout; this source change does not operate an existing VM.
+
+The presented public chains on that probe route remain classical:
+`github.com` used Sectigo with P-256 leaf/intermediate keys;
+`raw.githubusercontent.com` and the separately probed
+`release-assets.githubusercontent.com` used Let's Encrypt YR1 with RSA-2048
+leaf/intermediate keys; `nodejs.org` used Google Trust Services WE1 with P-256
+leaf/intermediate keys; `ghcr.io` used Sectigo with RSA-4096/RSA-3072 keys.
+Presented cross-signs included USERTrust, ISRG and GlobalSign issuers. These
+observations do not establish every installed trust anchor or a PQ CA.
+
+Hybrid exchange does not provide PQ authentication. Only a missing automatic
+user identity is newly configured to use RSA-3072, an interim classical
+choice. The historical `state/hermes-box-ed25519` filename stays unchanged so
+existing keys, portable restore fingerprints and configured external keys
+continue to work. No existing user or host key is replaced. Plan a separate
+public-key-metadata review and coordinated ML-DSA composite migration when
+both peers and recovery paths support it. Never rotate identities as part of
+applying this source update.
+
+This policy covers the direct SSH and curl paths, not every program inside
+the VM. Packaged skopeo has no verified strict TLS/group CLI policy; pinned uv
+has no verified strict group setting; managed Python clients do not expose a
+qualified hybrid group policy here; Node tool consumers and Executor's
+bundled Bun have separate client contexts. They retain delegated transport
+risks and need individual upstream API/runtime qualification. Executor's
+loopback HTTP bearer path needs a separate certificate, trust and callback
+design before TLS can be added. Preserve loopback-only publication meanwhile.
+
+CA/root and token-signature migration remains provider-owned. Inventory public
+chain/signing metadata and plan compatible ML-DSA/SLH-DSA reissuance or
+re-signing, or RSA-3072+/P-384 interim signatures, when publishers support it.
+No CA, certificate, token, APT/release signature, Keychain entry or backup
+format is changed. Keep credential-bearing archives encrypted off-host with
+separate SSH-key custody. Follow up when strict runtime APIs, compatible
+publisher artifacts or peer upgrades become available.
+
+Policy references: [OpenSSH PQ guidance](https://www.openssh.org/pq.html),
+[OpenSSH KEX configuration](https://man.openbsd.org/ssh_config#KexAlgorithms),
+[curl TLS and group options](https://curl.se/docs/manpage.html),
+[OpenSSL 3.5 groups](https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/),
+[Ubuntu 26.04 curl](https://packages.ubuntu.com/resolute/curl),
+[Ubuntu 26.04 OpenSSL](https://packages.ubuntu.com/resolute/openssl) and
+[SSH key generation](https://man.openbsd.org/ssh-keygen).
+
 ## Compatibility
 
 The current implementation is tested with:

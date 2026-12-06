@@ -315,7 +315,11 @@ func (a *App) validateHostVersions(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read smolvm version: %w", err)
 	}
-	return validateSmolVMVersion(string(smolVMOutput))
+	if err := validateSmolVMVersion(string(smolVMOutput)); err != nil {
+		return err
+	}
+	_, err = a.hybridSSHKEX(ctx)
+	return err
 }
 
 func validateGoVersion(output string) error {
@@ -421,6 +425,9 @@ func (a *App) cmdStart(ctx context.Context, args []string) error {
 	if err := requireNoArgs("start", args); err != nil {
 		return err
 	}
+	if _, err := a.hybridSSHKEX(ctx); err != nil {
+		return err
+	}
 	exists, err := a.machineExists(ctx, a.config.MachineName)
 	if err != nil {
 		return err
@@ -500,6 +507,9 @@ func (a *App) cmdRestart(ctx context.Context, args []string) error {
 }
 
 func (a *App) cmdSSH(ctx context.Context, args []string) error {
+	if _, err := a.hybridSSHKEX(ctx); err != nil {
+		return err
+	}
 	exists, err := a.machineExists(ctx, a.config.MachineName)
 	if err != nil {
 		return err
@@ -516,7 +526,10 @@ func (a *App) cmdSSH(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	sshArgs := a.sshArgs(a.config.SSHPort, args...)
+	sshArgs, err := a.sshArgs(ctx, a.config.SSHPort, args...)
+	if err != nil {
+		return err
+	}
 	for index := 0; index < len(sshArgs); index++ {
 		if sshArgs[index] == "BatchMode=yes" {
 			sshArgs = append(sshArgs[:index-1], sshArgs[index+1:]...)

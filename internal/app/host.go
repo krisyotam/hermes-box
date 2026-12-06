@@ -2,6 +2,7 @@ package app
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -152,12 +153,50 @@ func (a *App) verifyLoopbackListener(ctx context.Context, port int) error {
 	return nil
 }
 
-func (a *App) sshArgs(port int, remoteArgs ...string) []string {
+// Query compiled capabilities without reading SSH configuration or contacting a
+// peer. The handshake selects the shared hybrid; never append classical groups.
+func (a *App) hybridSSHKEX(ctx context.Context) (string, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	output, err := a.output(probeCtx, "ssh", "-Q", "kex")
+	if err != nil {
+		return "", fmt.Errorf("query host SSH hybrid KEX support: %w", err)
+	}
+	return supportedHybridSSHKEX(string(output))
+}
+
+func supportedHybridSSHKEX(output string) (string, error) {
+	supported := make(map[string]bool)
+	for _, name := range strings.Fields(output) {
+		supported[name] = true
+	}
+	var groups []string
+	for _, name := range []string{
+		"mlkem768x25519-sha256",
+		"sntrup761x25519-sha512",
+		"sntrup761x25519-sha512@openssh.com",
+	} {
+		if supported[name] {
+			groups = append(groups, name)
+		}
+	}
+	if len(groups) == 0 {
+		return "", errors.New("host OpenSSH has no supported hybrid KEX; upgrade OpenSSH to support ML-KEM or sntrup761 with X25519; classical fallback is forbidden")
+	}
+	return strings.Join(groups, ","), nil
+}
+
+func (a *App) sshArgs(ctx context.Context, port int, remoteArgs ...string) ([]string, error) {
+	kex, err := a.hybridSSHKEX(ctx)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{
 		"-i", a.sshKey,
 		"-p", strconv.Itoa(port),
 		"-o", "IdentitiesOnly=yes",
 		"-o", "ForwardAgent=no",
+		"-o", "KexAlgorithms=" + kex,
 		"-o", "SendEnv=COLORTERM",
 		"-o", "SendEnv=TERM_PROGRAM",
 		"-o", "SendEnv=TERM_PROGRAM_VERSION",
@@ -166,12 +205,19 @@ func (a *App) sshArgs(port int, remoteArgs ...string) []string {
 		"-o", "UserKnownHostsFile=" + a.knownHosts,
 		"boxadmin@127.0.0.1",
 	}
-	return append(args, remoteArgs...)
+	return append(args, remoteArgs...), nil
 }
 
 func (a *App) verifySSH(ctx context.Context, port int) error {
-	if err := a.runQuiet(ctx, "ssh", a.sshArgs(port, "true")...); err != nil {
-		return fmt.Errorf("SSH authentication failed on loopback port %d: %w", port, err)
+	args, err := a.sshArgs(ctx, port, "true")
+	if err != nil {
+		return err
+	}
+	var diagnostic bytes.Buffer
+	if err := a.runner.Run(ctx, process.Spec{
+		Name: "ssh", Args: args, Stdout: io.Discard, Stderr: &diagnostic,
+	}); err != nil {
+		return fmt.Errorf("SSH hybrid KEX/authentication failed on loopback port %d (peer must support a shared hybrid KEX): %w: %s", port, err, strings.TrimSpace(diagnostic.String()))
 	}
 	return nil
 }
@@ -681,7 +727,8 @@ func (a *App) ensureKey(ctx context.Context) error {
 		ctx,
 		"ssh-keygen",
 		"-q",
-		"-t", "ed25519",
+		"-t", "rsa",
+		"-b", "3072",
 		"-N", "",
 		"-C", a.config.MachineName,
 		"-f", a.sshKey,

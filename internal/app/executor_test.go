@@ -32,6 +32,9 @@ func (r *executorAutoStartRunner) Run(ctx context.Context, spec process.Spec) er
 }
 
 func (r *executorAutoStartRunner) Output(ctx context.Context, spec process.Spec) ([]byte, error) {
+	if spec.Name == "ssh" && containsArgument(spec.Args, "-Q") {
+		return []byte("sntrup761x25519-sha512@openssh.com\n"), nil
+	}
 	if containsArgument(spec.Args, "list") {
 		r.recordProbeContext(ctx)
 		return []byte(`[{"name":"test-box"}]`), nil
@@ -358,8 +361,11 @@ func TestNormalizeExecutorAPIKey(t *testing.T) {
 
 func TestExecutorTokenSSHSpecKeepsKeyOutOfArguments(t *testing.T) {
 	const apiKey = "executor-secret-token"
-	application := New(t.TempDir(), config.Config{MachineName: "test-box", SSHPort: 2299}, nil, io.Discard, io.Discard)
-	spec := application.executorTokenSSHSpec("remote command", apiKey)
+	application := New(t.TempDir(), config.Config{MachineName: "test-box", SSHPort: 2299}, &startupRunner{}, io.Discard, io.Discard)
+	spec, err := application.executorTokenSSHSpec(context.Background(), "remote command", apiKey)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if strings.Contains(strings.Join(spec.Args, " "), apiKey) {
 		t.Fatalf("API key leaked into SSH arguments: %v", spec.Args)
 	}

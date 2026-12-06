@@ -23,8 +23,11 @@ hermes_installer_sha256=dbd9d555ed4ac67bd1fc71ba6a39b410cf2af0ebcfd8f4889e086af7
 uv_version=0.11.23
 uv_archive_sha256=1873a77350f6621279ae1a0d2227f2bd8b67131598f14a7eb0ba2215d3da2c98
 download_curl_args=(
+  --disable
   --proto '=https'
-  --tlsv1.2
+  --proto-redir '=https'
+  --tlsv1.3
+  --curves X25519MLKEM768
   -fsSL
   --connect-timeout 15
   --max-time 600
@@ -106,6 +109,16 @@ if [[ $apt_install_status -ne 0 ]]; then
   exit "$apt_install_status"
 fi
 
+# --curves has backend-specific behavior. Accept only the qualified OpenSSL
+# backend; the real request fails normally if its hybrid group is unavailable.
+curl_backend=$(curl --disable --version)
+curl_backend=${curl_backend%%$'\n'*}
+if [[ ! $curl_backend =~ OpenSSL/([0-9]+)\.([0-9]+) ]] ||
+  (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 5) )); then
+  printf 'downloads require curl with OpenSSL 3.5+ and X25519MLKEM768; no classical fallback is allowed\n' >&2
+  exit 1
+fi
+
 if ! id boxadmin >/dev/null 2>&1; then
   useradd --uid 1001 --create-home --shell /bin/bash boxadmin
 fi
@@ -134,6 +147,21 @@ install -o root -g root -m 0755 \
   /tmp/hermes-box-tm /usr/local/bin/tm
 install -o root -g root -m 0644 \
   /tmp/hermes-box-tmux.conf /etc/tmux.conf
+
+# Require only compiled hybrid algorithms, including the Ubuntu 24.04 name.
+guest_kex_support=$(ssh -Q kex)
+guest_kex=
+for group in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+  if grep -Fxq "$group" <<<"$guest_kex_support"; then
+    guest_kex+=${guest_kex:+,}$group
+  fi
+done
+if [[ -z $guest_kex ]]; then
+  printf 'guest OpenSSH requires ML-KEM or sntrup761 hybrid KEX; upgrade the guest, no classical fallback is allowed\n' >&2
+  exit 1
+fi
+# OpenSSH uses the first value, so install before other included fragments.
+printf 'KexAlgorithms %s\n' "$guest_kex" > /etc/ssh/sshd_config.d/00-hermes-box-kex.conf
 
 cat >/etc/ssh/sshd_config.d/99-hermes-box.conf <<'EOF'
 PasswordAuthentication no
@@ -346,6 +374,10 @@ infocmp -x xterm-ghostty >/dev/null 2>&1 || true
 install -d -m 0755 /run/sshd
 ssh-keygen -A
 /usr/sbin/sshd -t
+if ! /usr/sbin/sshd -T | grep -Fx "kexalgorithms $guest_kex" >/dev/null; then
+  printf 'guest sshd configuration overrides the required hybrid-only KEX policy\n' >&2
+  exit 1
+fi
 
 # smolvm 1.0.4 pack snapshots do not preserve the named machine's /workspace
 # disk. Embed a seed copy in the root overlay so the first runtime boot can

@@ -134,6 +134,9 @@ func (r *startupRunner) Run(_ context.Context, spec process.Spec) error {
 
 func (r *startupRunner) Output(_ context.Context, spec process.Spec) ([]byte, error) {
 	r.runs = append(r.runs, spec)
+	if spec.Name == "ssh" && containsArgument(spec.Args, "-Q") {
+		return []byte("sntrup761x25519-sha512@openssh.com\n"), nil
+	}
 	if spec.Name == "lsof" {
 		return []byte(fmt.Sprintf("n127.0.0.1:%d\n", r.port)), nil
 	}
@@ -239,9 +242,13 @@ TELEGRAM_BOT_TOKEN = HERMES_BOX_TELEGRAM_BOT_TOKEN # comment
 }
 
 func TestSSHArgsForwardTerminalMetadataAndPreserveRemoteCommand(t *testing.T) {
-	application := New(t.TempDir(), config.Config{}, process.OSRunner{}, io.Discard, io.Discard)
-	args := application.sshArgs(2223, "printf", "remote command")
+	application := New(t.TempDir(), config.Config{}, &startupRunner{}, io.Discard, io.Discard)
+	args, err := application.sshArgs(context.Background(), 2223, "printf", "remote command")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, expected := range []string{
+		"KexAlgorithms=sntrup761x25519-sha512@openssh.com",
 		"SendEnv=COLORTERM",
 		"SendEnv=TERM_PROGRAM",
 		"SendEnv=TERM_PROGRAM_VERSION",

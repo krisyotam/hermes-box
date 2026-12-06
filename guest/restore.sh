@@ -97,6 +97,21 @@ install -o root -g root -m 0644 \
   /tmp/hermes-box-current-supervisord.conf \
   /etc/supervisor/supervisord.conf
 
+# Require only compiled hybrid algorithms, including the Ubuntu 24.04 name.
+guest_kex_support=$(ssh -Q kex)
+guest_kex=
+for group in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+  if grep -Fxq "$group" <<<"$guest_kex_support"; then
+    guest_kex+=${guest_kex:+,}$group
+  fi
+done
+if [[ -z $guest_kex ]]; then
+  printf 'guest OpenSSH requires ML-KEM or sntrup761 hybrid KEX; upgrade the guest, no classical fallback is allowed\n' >&2
+  exit 1
+fi
+# OpenSSH uses the first value, so install before other included fragments.
+printf 'KexAlgorithms %s\n' "$guest_kex" > /etc/ssh/sshd_config.d/00-hermes-box-kex.conf
+
 cat >/etc/ssh/sshd_config.d/99-hermes-box.conf <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -113,6 +128,10 @@ PermitUserEnvironment no
 AcceptEnv COLORTERM TERM_PROGRAM TERM_PROGRAM_VERSION
 EOF
 /usr/sbin/sshd -t
+if ! /usr/sbin/sshd -T | grep -Fx "kexalgorithms $guest_kex" >/dev/null; then
+  printf 'guest sshd configuration overrides the required hybrid-only KEX policy\n' >&2
+  exit 1
+fi
 
 find /workspace -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 tar \

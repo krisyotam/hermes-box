@@ -208,7 +208,17 @@ if [[ ! -x $codex_home/bin/codex ]]; then
     "$codex_standalone/.current-$$" \
     "$codex_home/bin/.codex-$$" \
     "$codex_archive"
-  curl --proto '=https' --tlsv1.2 -fsSL \
+  # --curves has backend-specific behavior. Accept only the qualified OpenSSL
+  # backend; the real request fails normally if its hybrid group is unavailable.
+  curl_backend=$(curl --disable --version)
+  curl_backend=${curl_backend%%$'\n'*}
+  if [[ ! $curl_backend =~ OpenSSL/([0-9]+)\.([0-9]+) ]] ||
+    (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 5) )); then
+    printf 'downloads require curl with OpenSSL 3.5+ and X25519MLKEM768; no classical fallback is allowed\n' >&2
+    exit 1
+  fi
+  curl --disable --proto '=https' --proto-redir '=https' \
+    --tlsv1.3 --curves X25519MLKEM768 -fsSL \
     --connect-timeout 15 --max-time 600 --retry 5 --retry-all-errors \
     "https://github.com/openai/codex/releases/download/rust-v$codex_version/codex-package-$codex_target.tar.gz" \
     -o "$codex_archive"

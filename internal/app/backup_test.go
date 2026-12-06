@@ -1237,6 +1237,9 @@ func (r *restorePreflightRunner) Run(_ context.Context, spec process.Spec) error
 }
 
 func (r *restorePreflightRunner) Output(_ context.Context, spec process.Spec) ([]byte, error) {
+	if spec.Name == "ssh" && containsArgument(spec.Args, "-Q") {
+		return []byte("sntrup761x25519-sha512@openssh.com\n"), nil
+	}
 	r.specs = append(r.specs, spec)
 	if spec.Name == "go" {
 		return []byte("go version go1.24.0 darwin/arm64\n"), nil
@@ -1372,6 +1375,9 @@ func (r *ambiguousStopSnapshotRunner) Run(ctx context.Context, spec process.Spec
 }
 
 func (r *ambiguousStopSnapshotRunner) Output(ctx context.Context, spec process.Spec) ([]byte, error) {
+	if spec.Name == "ssh" && containsArgument(spec.Args, "-Q") {
+		return []byte("sntrup761x25519-sha512@openssh.com\n"), nil
+	}
 	r.runs = append(r.runs, spec)
 	r.runContexts = append(r.runContexts, ctx)
 	if spec.Name == "ssh-keygen" && containsArgument(spec.Args, "-y") {

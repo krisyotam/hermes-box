@@ -630,7 +630,7 @@ func (a *App) cmdExecutorConnectHermes(ctx context.Context, args []string) error
 	preflightPython := `import sys; from hermes_cli.mcp_config import _probe_single_server; token=sys.stdin.read().strip(); assert token; config={"url": "` + executorGuestURL + `/mcp", "headers": {"Authorization": "Bearer " + token}, "enabled": True}; tools=_probe_single_server("executor-preflight", config); assert sorted(tool[0] for tool in tools) == ["execute", "resume"], tools`
 	preflightRemote := "sudo -iu hermes env HERMES_HOME=/workspace/hermes-home /usr/local/lib/hermes-agent/venv/bin/python -c '" + preflightPython + "'"
 	sshCtx, cancelSSH := context.WithTimeout(ctx, executorSSHTimeout)
-	err = a.runner.Run(sshCtx, a.executorTokenSSHSpec(preflightRemote, apiKey))
+	err = a.runExecutorTokenSSH(sshCtx, preflightRemote, apiKey)
 	cancelSSH()
 	if err != nil {
 		return fmt.Errorf("preflight Hermes MCP connection: %w", err)
@@ -638,21 +638,21 @@ func (a *App) cmdExecutorConnectHermes(ctx context.Context, args []string) error
 	python := `import sys; from hermes_cli.config import load_config, save_config, save_env_value; token=sys.stdin.read().strip(); assert token; save_env_value("MCP_EXECUTOR_API_KEY", token); config=load_config(); config.setdefault("mcp_servers", {})["executor"]={"url": "` + executorGuestURL + `/mcp", "headers": {"Authorization": "Bearer ${MCP_EXECUTOR_API_KEY}"}, "enabled": True}; save_config(config)`
 	remote := "sudo -iu hermes env HERMES_HOME=/workspace/hermes-home /usr/local/lib/hermes-agent/venv/bin/python -c '" + python + "'"
 	sshCtx, cancelSSH = context.WithTimeout(ctx, executorSSHTimeout)
-	err = a.runner.Run(sshCtx, a.executorTokenSSHSpec(remote, apiKey))
+	err = a.runExecutorTokenSSH(sshCtx, remote, apiKey)
 	cancelSSH()
 	if err != nil {
 		return fmt.Errorf("configure Hermes MCP: %w", err)
 	}
 	testRemote := "sudo -iu hermes env HERMES_HOME=/workspace/hermes-home hermes mcp test executor"
 	sshCtx, cancelSSH = context.WithTimeout(ctx, executorSSHTimeout)
-	err = a.run(sshCtx, "ssh", a.sshArgs(a.config.SSHPort, testRemote)...)
+	err = a.runExecutorSSH(sshCtx, testRemote)
 	cancelSSH()
 	if err != nil {
 		return fmt.Errorf("test Hermes MCP connection: %w", err)
 	}
 	restartRemote := "sudo supervisorctl restart hermes && sudo supervisorctl status hermes"
 	sshCtx, cancelSSH = context.WithTimeout(ctx, executorSSHTimeout)
-	err = a.run(sshCtx, "ssh", a.sshArgs(a.config.SSHPort, restartRemote)...)
+	err = a.runExecutorSSH(sshCtx, restartRemote)
 	cancelSSH()
 	if err != nil {
 		return fmt.Errorf("restart Hermes gateway: %w", err)
@@ -661,14 +661,34 @@ func (a *App) cmdExecutorConnectHermes(ctx context.Context, args []string) error
 	return nil
 }
 
-func (a *App) executorTokenSSHSpec(remote, apiKey string) process.Spec {
+func (a *App) runExecutorSSH(ctx context.Context, remote string) error {
+	args, err := a.sshArgs(ctx, a.config.SSHPort, remote)
+	if err != nil {
+		return err
+	}
+	return a.run(ctx, "ssh", args...)
+}
+
+func (a *App) runExecutorTokenSSH(ctx context.Context, remote, apiKey string) error {
+	spec, err := a.executorTokenSSHSpec(ctx, remote, apiKey)
+	if err != nil {
+		return err
+	}
+	return a.runner.Run(ctx, spec)
+}
+
+func (a *App) executorTokenSSHSpec(ctx context.Context, remote, apiKey string) (process.Spec, error) {
+	args, err := a.sshArgs(ctx, a.config.SSHPort, remote)
+	if err != nil {
+		return process.Spec{}, err
+	}
 	return process.Spec{
 		Name:   "ssh",
-		Args:   a.sshArgs(a.config.SSHPort, remote),
+		Args:   args,
 		Stdin:  strings.NewReader(apiKey),
 		Stdout: io.Discard,
 		Stderr: a.stderr,
-	}
+	}, nil
 }
 
 func newExecutorMCPClient(endpoint, apiKey string, client *http.Client) *executorMCPClient {

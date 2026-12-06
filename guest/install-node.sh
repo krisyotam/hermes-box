@@ -22,13 +22,26 @@ case $(uname -m) in
     ;;
 esac
 
+# --curves has backend-specific behavior. Accept only the qualified OpenSSL
+# backend; the real request fails normally if its hybrid group is unavailable.
+curl_backend=$(curl --disable --version)
+curl_backend=${curl_backend%%$'\n'*}
+if [[ ! $curl_backend =~ OpenSSL/([0-9]+)\.([0-9]+) ]] ||
+  (( BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 5) )); then
+  printf 'downloads require curl with OpenSSL 3.5+ and X25519MLKEM768; no classical fallback is allowed\n' >&2
+  exit 1
+fi
+
 temporary_dir=$(mktemp -d /tmp/hermes-box-node.XXXXXX)
 trap 'rm -rf -- "$temporary_dir"' EXIT
 
 release_url=https://nodejs.org/dist/latest-v${node_major}.x
 download_curl_args=(
+  --disable
   --proto '=https'
-  --tlsv1.2
+  --proto-redir '=https'
+  --tlsv1.3
+  --curves X25519MLKEM768
   -fsSL
   --connect-timeout 15
   --max-time 600
